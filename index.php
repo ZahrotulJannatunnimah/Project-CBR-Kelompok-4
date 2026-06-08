@@ -3,9 +3,9 @@ require_once __DIR__ . '/logic/weights.php';
 require_once __DIR__ . '/logic/data_loader.php';
 require_once __DIR__ . '/logic/cbr.php';
 require_once __DIR__ . '/logic/dt.php';
+require_once __DIR__ . '/logic/koneksi.php';
 
-$csv       = __DIR__ . '/data/student-mat.csv';
-$cases     = load_base_cases($csv);
+$cases     = load_base_cases();
 $n         = count($cases);
 
 $input     = [];
@@ -16,6 +16,7 @@ $votes     = [];
 $dt_result = null;
 $path_json = 'null';
 $processed = false;
+$retained  = false;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $processed = true;
@@ -31,19 +32,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'goout'     => (int)($_POST['goout']     ?? 3),
         'absences'  => (int)($_POST['absences']  ?? 0),
     ];
-    $top_k     = cbr_retrieve($input, $cases, 5);
+    $top_k     = cbr_retrieve($input, $cases, 7);
     $cbr_out   = cbr_reuse($top_k);
     $res_cbr   = $cbr_out['label'];
     $votes     = $cbr_out['votes'];
     $dt_result = dt_classify($input);
     $res_dt    = $dt_result['label'];
     $path_json = json_encode($dt_result['path']);
+
+    // Retain — simpan ke DB jika tombol Retain diklik
+    if (isset($_POST['retained'])) {
+        cbr_retain($input, $_POST['retain_label']);
+        $retained = true;
+        // Reload cases agar jumlah update
+        $cases = load_base_cases();
+        $n     = count($cases);
+    }
 }
 
 function lc($l) { return strtolower($l ?? 'unknown'); }
 function sel($cur, $val) { return ($cur ?? '') == $val ? 'selected' : ''; }
 function isel($cur, $val) { return isset($cur) && $cur !== '' && $cur == $val ? 'selected' : ''; }
-/* warna label untuk inline style */
 function label_color($l) {
     if ($l==='Normal')  return '#16a34a';
     if ($l==='Waspada') return '#d97706';
@@ -82,6 +91,9 @@ function label_bd($l) {
     <nav class="site-nav">
       <a href="index.php" class="nav-link active">
         <span class="material-icons">manage_search</span> Klasifikasi
+      </a>
+      <a href="basis_kasus.php" class="nav-link">
+        <span class="material-icons">dataset</span> Basis Kasus
       </a>
     </nav>
   </div>
@@ -210,7 +222,7 @@ function label_bd($l) {
             <div class="result-box <?= lc($res_cbr) ?>">
               <div class="result-method">CBR Weight Similarity</div>
               <div class="result-label"><?= $res_cbr ?></div>
-              <div class="result-sub">Voting K=5 kasus terdekat</div>
+              <div class="result-sub">Voting K=7 kasus terdekat</div>
             </div>
             <div class="result-box <?= lc($res_dt) ?>">
               <div class="result-method">Decision Tree C4.5</div>
@@ -231,6 +243,35 @@ function label_bd($l) {
               (kasus borderline)
             <?php endif; ?>
           </div>
+
+          <!-- TOMBOL RETAIN -->
+          <?php if (!$retained): ?>
+          <form method="POST" style="margin-top:1rem">
+            <?php foreach($input as $k => $v): ?>
+              <input type="hidden" name="<?= $k ?>" value="<?= htmlspecialchars($v) ?>">
+            <?php endforeach; ?>
+            <input type="hidden" name="retained" value="1">
+            <input type="hidden" name="retain_label" value="<?= $res_cbr ?>">
+            <button type="submit" style="
+              background:#2563eb;color:#fff;border:none;padding:.6rem 1.2rem;
+              border-radius:8px;cursor:pointer;font-size:.875rem;display:flex;
+              align-items:center;gap:.4rem">
+              <span class="material-icons" style="font-size:1rem">save</span>
+              Simpan Kasus Ini ke Basis Kasus
+            </button>
+          </form>
+          <?php else: ?>
+          <div style="margin-top:1rem;padding:.75rem 1rem;background:#f0fdf4;
+               border:1px solid #bbf7d0;border-radius:8px;color:#16a34a;
+               display:flex;align-items:center;gap:.5rem">
+            <span class="material-icons" style="font-size:1rem">check_circle</span>
+            Kasus berhasil disimpan ke basis kasus!
+            <a href="basis_kasus.php" style="margin-left:auto;font-size:.82rem;color:#2563eb">
+              Lihat Basis Kasus →
+            </a>
+          </div>
+          <?php endif; ?>
+
         </div>
       </div>
 
@@ -258,16 +299,24 @@ function label_bd($l) {
                 <td>
                   <div class="sim-wrap">
                     <div class="sim-track">
-                      <div class="sim-fill" style="width:<?= round($nb['sim']*100,1) ?>%"></div>
+                      <div class="sim-fill" style="width:<?= round($nb['similarity']*100,1) ?>%"></div>
                     </div>
-                  <span class="sim-num"><?= round($nb['similarity']*100,2) ?>%</span>
+                    <span class="sim-num"><?= round($nb['similarity']*100,2) ?>%</span>
+                  </div>
                 </td>
                 <td>
-                  <span class="tag">Goout:<?= $nb['case']['goout'] ?></span>
-                  <span class="tag">Sex:<?= $nb['case']['sex'] ?></span>
-                  <span class="tag">Study:<?= $nb['case']['studytime'] ?></span>
-                  <span class="tag">Fail:<?= $nb['case']['failures'] ?></span>
-                  <span class="tag">Famrel:<?= $nb['case']['famrel'] ?></span>
+                  <div style="display:flex;flex-wrap:wrap;gap:.3rem">
+                    <span class="tag">Sex:<?= $nb['case']['sex'] ?></span>
+                    <span class="tag">Addr:<?= $nb['case']['address'] ?></span>
+                    <span class="tag">Pstatus:<?= $nb['case']['pstatus'] ?></span>
+                    <span class="tag">Study:<?= $nb['case']['studytime'] ?></span>
+                    <span class="tag">Fail:<?= $nb['case']['failures'] ?></span>
+                    <span class="tag">Romantic:<?= $nb['case']['romantic'] ?></span>
+                    <span class="tag">Famrel:<?= $nb['case']['famrel'] ?></span>
+                    <span class="tag">Freetime:<?= $nb['case']['freetime'] ?></span>
+                    <span class="tag">Goout:<?= $nb['case']['goout'] ?></span>
+                    <span class="tag">Abs:<?= $nb['case']['absences'] ?></span>
+                  </div>
                 </td>
                 <td><span class="badge <?= $nb['label'] ?>"><?= $nb['label'] ?></span></td>
               </tr>
@@ -283,14 +332,14 @@ function label_bd($l) {
           <div class="vote-row">
             <span class="vote-lbl <?= $lbl ?>"><?= $lbl ?></span>
             <div class="vote-track">
-              <div class="vote-fill <?= $lbl ?>" style="width:<?= ($cnt/5)*100 ?>%"></div>
+              <div class="vote-fill <?= $lbl ?>" style="width:<?= ($cnt/7)*100 ?>%"></div>
             </div>
-            <span class="vote-num"><?= $cnt ?> / 5</span>
+            <span class="vote-num"><?= $cnt ?> / 7</span>
           </div>
           <?php endforeach; ?>
           <div class="info-box" style="margin-top:.75rem">
             <span class="material-icons">info</span>
-            Dari 5 kasus paling mirip, mayoritas berlabel
+            Dari 7 kasus paling mirip, mayoritas berlabel
             <strong style="color:<?= label_color($res_cbr) ?>"><?= $res_cbr ?></strong>
             — sehingga siswa baru ini diklasifikasikan sebagai
             <strong style="color:<?= label_color($res_cbr) ?>"><?= $res_cbr ?></strong>.
@@ -306,7 +355,6 @@ function label_bd($l) {
         </div>
         <div class="card-body">
 
-          <!-- Path trace text -->
           <div class="slabel">Jalur yang dilalui</div>
           <div class="path-trace" style="margin-bottom:1rem">
             <span class="path-lbl">PATH</span>
@@ -320,15 +368,11 @@ function label_bd($l) {
             <span class="path-result <?= lc($res_dt) ?>"><?= $res_dt ?></span>
           </div>
 
-          <!-- Tree visualization -->
           <div class="slabel">Visualisasi pohon keputusan</div>
           <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;overflow-x:auto;padding:.5rem 0">
-            <div id="tree-wrap"
-                 data-result="<?= htmlspecialchars($res_dt) ?>">
-            </div>
+            <div id="tree-wrap" data-result="<?= htmlspecialchars($res_dt) ?>"></div>
           </div>
 
-          <!-- Legend -->
           <div style="display:flex;gap:1rem;flex-wrap:wrap;margin-top:.6rem">
             <div style="display:flex;align-items:center;gap:.35rem;font-size:.75rem;color:#6b7280">
               <div style="width:10px;height:10px;border-radius:50%;background:#eff6ff;border:2px solid #2563eb"></div> Node keputusan
@@ -361,8 +405,8 @@ function label_bd($l) {
     <?php endif; ?>
     </div>
 
-  </div><!-- end grid -->
-</div><!-- end wrap -->
+  </div>
+</div>
 
 <?php if ($processed): ?>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>

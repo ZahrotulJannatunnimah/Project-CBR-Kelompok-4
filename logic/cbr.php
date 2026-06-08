@@ -1,6 +1,6 @@
 <?php
 require_once __DIR__ . '/weights.php';
-
+require_once __DIR__ . '/koneksi.php';
 /**
  * Hitung local similarity antara dua nilai atribut
  */
@@ -45,7 +45,7 @@ function weighted_similarity($input, $case) {
 /**
  * CBR Retrieve: ambil K kasus paling mirip dari case base
  */
-function cbr_retrieve($input_case, $base_cases, $k = 5) {
+function cbr_retrieve($input_case, $base_cases, $k = 7) {
     $results = [];
 
     foreach ($base_cases as $idx => $case) {
@@ -76,4 +76,31 @@ function cbr_reuse($top_k) {
         'label' => key($votes),
         'votes' => $votes
     ];
+}
+
+/**
+ * CBR Retain: simpan kasus baru ke database
+ */
+function cbr_retain($input_case, $label) {
+    global $pdo;
+    $sql = "INSERT INTO basis_kasus 
+            (sex, address, pstatus, studytime, failures, romantic, famrel, freetime, goout, absences, label)
+            VALUES 
+            (:sex, :address, :pstatus, :studytime, :failures, :romantic, :famrel, :freetime, :goout, :absences, :label)";
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute([
+        ':sex'       => $input_case['sex'],
+        ':address'   => $input_case['address'],
+        ':pstatus'   => $input_case['pstatus'],
+        ':studytime' => $input_case['studytime'],
+        ':failures'  => $input_case['failures'],
+        ':romantic'  => $input_case['romantic'],
+        ':famrel'    => $input_case['famrel'],
+        ':freetime'  => $input_case['freetime'],
+        ':goout'     => $input_case['goout'],
+        ':absences'  => $input_case['absences'],
+        ':label'     => $label,
+    ]);
+    error_log("RETAIN: id baru = " . $pdo->lastInsertId());
+    return $pdo->lastInsertId();
 }
